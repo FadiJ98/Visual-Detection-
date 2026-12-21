@@ -15,13 +15,18 @@ class RecognizerDeepFace:
     - Loads one image per identity from `db_path`
     - Uses DeepFace.represent(model_name=...) to compute embeddings
     - `infer()` finds the closest embedding and returns (name, distance)
+
+    Embeddings are L2-normalized (scaled to length 1) before comparing.
+    Raw Facenet512 distances are around 20+, so a threshold of 1.0 on raw
+    vectors never matched anyone. 1.04 is DeepFace's own cutoff for
+    Facenet512 with normalized (euclidean_l2) distance.
     """
 
     def __init__(
         self,
         model_name: str = "Facenet512",
         db_path: str = "faces_db",
-        threshold: float = 1.0,
+        threshold: float = 1.04,
     ) -> None:
         self.model_name = model_name
         self.db_path = Path(db_path)
@@ -56,7 +61,7 @@ class RecognizerDeepFace:
                 if isinstance(rep, list):
                     rep = rep[0]
 
-                vec = np.array(rep["embedding"], dtype="float32")
+                vec = self._normalize(np.array(rep["embedding"], dtype="float32"))
                 self.embeddings.append(vec)
                 self.labels.append(file.stem)
             except Exception:
@@ -74,7 +79,13 @@ class RecognizerDeepFace:
         )
         if isinstance(rep, list):
             rep = rep[0]
-        return np.array(rep["embedding"], dtype="float32")
+        return self._normalize(np.array(rep["embedding"], dtype="float32"))
+
+    @staticmethod
+    def _normalize(vec: np.ndarray) -> np.ndarray:
+        """Scale a vector to length 1 so distances fall between 0 and 2."""
+        norm = float(np.linalg.norm(vec))
+        return vec / norm if norm > 0 else vec
 
     # ----------------- INFER NAME -----------------
     def infer(self, face_bgr: np.ndarray) -> Tuple[str, float]:
