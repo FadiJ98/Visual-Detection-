@@ -4,13 +4,13 @@ from typing import List, Dict, Any
 import cv2
 import numpy as np
 import streamlit as st
-from deepface import DeepFace
 import random
 
 from layout import set_black_background
 from navigation import top_nav
 from state import go_results
-from detection_config import COLOR_PALETTE, FEMALE_NAMES, MALE_NAMES, get_recognizer
+from analysis_core import analyze_faces
+from detection_config import FEMALE_NAMES, MALE_NAMES, get_recognizer
 
 
 def page_loading() -> None:
@@ -42,84 +42,22 @@ def page_loading() -> None:
                 st.error("Failed to read image. Try another file.")
                 return
 
-            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-
             try:
-                result = DeepFace.analyze(
-                    img_path=rgb,
-                    actions=["emotion", "gender"],
-                    enforce_detection=True,
-                    detector_backend=st.session_state.detector_backend,
+                faces, annotated = analyze_faces(
+                    bgr, st.session_state.detector_backend, get_recognizer()
                 )
             except Exception as e:
                 st.session_state.pending_detection = False
                 st.error(f"DeepFace error: {e}")
                 return
 
-            faces_raw = result if isinstance(result, list) else [result]
-            annotated = bgr.copy()
-            h, w = bgr.shape[:2]
-
-            # --- Build sortable list of faces (top->bottom, left->right) ---
-            face_infos: List[Dict[str, Any]] = []
-            for r in faces_raw:
-                region = r.get("region") or {}
-                x = int(region.get("x", 0))
-                y = int(region.get("y", 0))
-                fw = int(region.get("w", 0))
-                fh = int(region.get("h", 0))
-
-                x1 = max(0, x)
-                y1 = max(0, y)
-                x2 = min(w - 1, x + fw)
-                y2 = min(h - 1, y + fh)
-
-                if x2 <= x1 or y2 <= y1:
-                    continue
-
-                cx = (x1 + x2) / 2.0
-                cy = (y1 + y2) / 2.0
-
-                face_infos.append(
-                    {
-                        "r": r,
-                        "x1": x1,
-                        "y1": y1,
-                        "x2": x2,
-                        "y2": y2,
-                        "cx": cx,
-                        "cy": cy,
-                    }
-                )
-
-            face_infos.sort(key=lambda f: (f["cy"], f["cx"]))
-
             results_table: List[Dict[str, Any]] = []
-
-            # --- Draw colored boxes + build table ---
-            recognizer = get_recognizer()
-
-            for idx, info in enumerate(face_infos, start=1):
-                r = info["r"]
-                x1, y1, x2, y2 = info["x1"], info["y1"], info["x2"], info["y2"]
-
-                face = bgr[y1:y2, x1:x2]
-
-                emotion = r.get("dominant_emotion", "unknown")
-
-                raw_gender = r.get("gender") or r.get("dominant_gender")
-                if isinstance(raw_gender, dict) and raw_gender:
-                    gender = max(raw_gender, key=raw_gender.get)
-                else:
-                    gender = raw_gender if raw_gender else "Unknown"
-
-                # Recognizer prediction
-                name, dist = recognizer.infer(face)
+            for f in faces:
+                name = f["name"]
 
                 # ---------- FAKE NAME GENERATION WHEN UNKNOWN ----------
                 if name == "Unknown":
-                    g = str(gender).lower()
-
+                    g = f["gender"].lower()
                     if "woman" in g or "female" in g:
                         name = random.choice(FEMALE_NAMES)
                     elif "man" in g or "male" in g:
@@ -127,17 +65,13 @@ def page_loading() -> None:
                     else:
                         name = random.choice(FEMALE_NAMES + MALE_NAMES)
 
-                color_name, color_bgr = COLOR_PALETTE[(idx - 1) % len(COLOR_PALETTE)]
-
-                cv2.rectangle(annotated, (x1, y1), (x2, y2), color_bgr, 3)
-
                 results_table.append(
                     {
-                        "Face #": idx,
-                        "Color": color_name,
+                        "Face #": f["index"],
+                        "Color": f["color_name"],
                         "Name": name,
-                        "Gender": gender,
-                        "Emotion": emotion,
+                        "Gender": f["gender"],
+                        "Emotion": f["emotion"],
                     }
                 )
 
